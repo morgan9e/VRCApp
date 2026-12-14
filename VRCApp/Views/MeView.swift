@@ -46,7 +46,7 @@ struct MeView: View {
                         HStack {
                             Label("Notifications", systemImage: "bell.badge.fill")
                             Spacer()
-                            Text(PushService.shared.enabled ? "On" : "Off").foregroundStyle(.secondary)
+                            Text(PushService.shared.isConnected ? "On" : "Off").foregroundStyle(.secondary)
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                         .contentShape(Rectangle())

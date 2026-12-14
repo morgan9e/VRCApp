@@ -31,8 +31,6 @@ struct InviteMeButton: View {
 
             if case .failed(let message) = phase, !compact {
                 Text(message).font(.caption).foregroundStyle(.red)
-            } else if phase == .sent, !compact {
-                Text("Check your invites in VRChat.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

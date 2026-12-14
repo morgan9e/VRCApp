@@ -8,31 +8,24 @@ struct PushSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Push Notifications", isOn: Binding(
-                    get: { push.enabled },
-                    set: { on in Task { on ? await push.turnOn() : await push.turnOff() } }
-                ))
-                if push.enabled, push.authorization == .denied {
-                    Button("Allow notifications in Settings") {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                    }
-                }
-            } footer: {
-                Text("Your push server stays connected to VRChat while the app is closed.")
-            }
-
-            Section {
                 TextField("http://server.tailnet.ts.net:8787", text: $push.serverURL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .disabled(push.isConnected)
                 SecureField("Server password", text: $push.serverPassword)
+                    .disabled(push.isConnected)
                 statusRow
+                if push.authorization == .denied {
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }
+                }
                 if push.isConnected {
                     Button {
-                        Task { await push.sync(); await push.sendTest() }
+                        Task { await push.sendTest() }
                     } label: {
-                        Label("Send Test Notification", systemImage: "bell.badge")
+                        Label("Send Test", systemImage: "bell.badge")
                     }
                     .disabled(push.isBusy)
                     Button("Disconnect", role: .destructive) {
@@ -40,32 +33,28 @@ struct PushSettingsView: View {
                     }
                 } else {
                     Button {
-                        if Keychain.loadCredentials() != nil {
-                            Task { await push.connectWithSavedSignIn() }
-                        } else {
-                            askSignIn = true
-                        }
+                        Task { await push.connect() }
                     } label: {
-                        Label("Connect VRChat Account", systemImage: "link")
+                        Label("Connect", systemImage: "link")
                     }
                     .disabled(!push.isServerConfigured || push.isBusy)
                 }
             } header: {
-                Text("Server")
-            } footer: {
-                Text("The server signs in to VRChat itself. Your password is sent once and isn't stored.")
+                Text("Push server")
             }
 
-            Section {
-                ForEach(PushService.favoritePrefs) { toggle($0) }
-            } header: {
-                Text("Favorite friends")
-            } footer: {
-                Text("Friends you've added to a favorite group in VRChat.")
-            }
-
-            Section("Everyone") {
-                ForEach(PushService.generalPrefs) { toggle($0) }
+            if let status = push.status {
+                sourcesSection(status)
+                Section {
+                    ForEach(PushService.favoritePrefs) { toggle($0, status) }
+                } header: {
+                    Text("Favorite friends")
+                } footer: {
+                    Text("Friends in your VRChat favorites.")
+                }
+                Section("Everyone") {
+                    ForEach(PushService.generalPrefs) { toggle($0, status) }
+                }
             }
         }
         .navigationTitle("Notifications")
@@ -74,28 +63,75 @@ struct PushSettingsView: View {
             await push.refreshAuthorization()
             await push.loadStatus()
         }
-        .onChange(of: push.prefs) { Task { await push.sync() } }
-        .sheet(isPresented: $askSignIn) { PushSignInSheet() }
-        .sheet(isPresented: Binding(
-            get: { push.pendingTwoFactor != nil && !askSignIn },
-            set: { if !$0 { push.cancelTwoFactor() } }
-        )) { PushSignInSheet() }
+        .sheet(isPresented: $askSignIn, onDismiss: { push.cancelTwoFactor() }) { ServerSignInSheet() }
     }
 
-    private func toggle(_ pref: PushService.Pref) -> some View {
+    private func sourcesSection(_ status: PushService.ServerStatus) -> some View {
+        Section {
+            ForEach(status.agents) { agent in
+                HStack(spacing: 10) {
+                    dot(agent.online ? .green : .gray)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(agent.name ?? "PC").font(.subheadline)
+                        Text(agentDetail(agent)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .swipeActions {
+                    Button("Remove", role: .destructive) { Task { await push.removeAgent(agent.id) } }
+                }
+            }
+            if let v = status.vrchat {
+                HStack(spacing: 10) {
+                    dot(!v.sessionValid ? .orange : v.connected ? .green : .yellow)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Server").font(.subheadline)
+                        Text(!v.sessionValid ? "Session expired" : v.connected ? v.user ?? "Connected" : "Connecting…")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .swipeActions {
+                    Button("Sign Out", role: .destructive) { Task { await push.signOutServer() } }
+                }
+                if !v.sessionValid {
+                    Button("Sign In Again") { askSignIn = true }
+                }
+            } else {
+                Button {
+                    askSignIn = true
+                } label: {
+                    Label("Sign In on Server", systemImage: "server.rack")
+                }
+            }
+        } header: {
+            Text("Watching VRChat")
+        } footer: {
+            Text("PC: agent.py with VRCX's session. Server: works while the PC is off.")
+        }
+    }
+
+    private func agentDetail(_ agent: PushService.ServerStatus.Agent) -> String {
+        if agent.online { return "\(agent.user ?? "Connected") via VRCX" }
+        guard let seen = agent.lastSeen else { return "Never seen" }
+        return "Last seen " + Date(timeIntervalSince1970: seen).formatted(.relative(presentation: .named))
+    }
+
+    private func toggle(_ pref: PushService.Pref, _ status: PushService.ServerStatus) -> some View {
         Toggle(isOn: Binding(
-            get: { push.prefs[pref.key] ?? false },
-            set: { push.prefs[pref.key] = $0 }
+            get: { status.prefs[pref.key] ?? false },
+            set: { on in Task { await push.setPref(pref.key, on) } }
         )) {
             Label(pref.title, systemImage: pref.icon)
         }
+        .disabled(push.isBusy)
+    }
+
+    private func dot(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 9, height: 9)
     }
 
     private var statusRow: some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 9, height: 9)
+            dot(statusColor)
             VStack(alignment: .leading, spacing: 2) {
                 Text(statusTitle).font(.subheadline)
                 if let detail = statusDetail {
@@ -110,32 +146,29 @@ struct PushSettingsView: View {
     private var statusColor: Color {
         if push.lastError != nil { return .red }
         guard push.isConnected, let s = push.status else { return .gray }
-        if s.sessionValid == false { return .orange }
-        return s.connected ? .green : .yellow
+        return s.apns == "live" ? .green : .yellow
     }
 
     private var statusTitle: String {
         if let error = push.lastError { return error }
         if !push.isServerConfigured { return "Not set up" }
         guard push.isConnected else { return "Not connected" }
-        guard let s = push.status else { return "Checking…" }
-        if s.sessionValid == false { return "Server lost the VRChat session" }
-        return s.connected ? "Connected as \(s.user ?? "you")" : "Connecting to VRChat…"
+        return push.status == nil ? "Checking…" : "Connected"
     }
 
     private var statusDetail: String? {
         guard push.isConnected, let s = push.status, push.lastError == nil else { return nil }
-        var parts = ["\(s.favorites) favorite friends", "\(s.devices) device\(s.devices == 1 ? "" : "s")"]
-        if s.apns != "live" { parts.append("APNs key not set (dry run)") }
-        return parts.joined(separator: " · ")
+        if s.apns != "live" { return "Dry run (no APNs key)" }
+        guard let last = s.lastPush else { return "No pushes" }
+        return "Last push " + Date(timeIntervalSince1970: last).formatted(.relative(presentation: .named))
     }
 }
 
-struct PushSignInSheet: View {
+private struct ServerSignInSheet: View {
     @State private var push = PushService.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var username = UserDefaults.standard.string(forKey: "lastUsername") ?? ""
-    @State private var password = ""
+    @State private var username = Keychain.loadCredentials()?.username ?? ""
+    @State private var password = Keychain.loadCredentials()?.password ?? ""
     @State private var method = "totp"
     @State private var code = ""
 
@@ -157,7 +190,7 @@ struct PushSignInSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     } footer: {
-                        Text(method == "emailOtp" ? "VRChat emailed you a code." : "VRChat asks for a code once because the server is a new device.")
+                        Text(method == "emailOtp" ? "Check your email." : "Needed once for the server.")
                     }
                     .onAppear { method = pending.methods.contains("totp") ? "totp" : (pending.methods.first ?? "totp") }
                 } else {
@@ -169,7 +202,7 @@ struct PushSignInSheet: View {
                         SecureField("Password", text: $password)
                             .textContentType(.password)
                     } footer: {
-                        Text("Sent to your push server to sign in to VRChat. It isn't stored.")
+                        Text("Only the session is kept.")
                     }
                 }
                 if let error = push.lastError {
@@ -181,20 +214,20 @@ struct PushSignInSheet: View {
                             if push.pendingTwoFactor != nil {
                                 await push.verify(method: method, code: code.trimmingCharacters(in: .whitespaces))
                             } else {
-                                await push.connect(username: username, password: password)
+                                await push.signInServer(username: username, password: password)
                             }
-                            if push.isConnected && push.pendingTwoFactor == nil { dismiss() }
+                            if push.lastError == nil && push.pendingTwoFactor == nil { dismiss() }
                         }
                     } label: {
                         HStack {
-                            Text(push.pendingTwoFactor != nil ? "Verify" : "Connect")
+                            Text(push.pendingTwoFactor != nil ? "Verify" : "Sign In")
                             if push.isBusy { Spacer(); ProgressView() }
                         }
                     }
                     .disabled(push.isBusy || (push.pendingTwoFactor != nil ? code.isEmpty : username.isEmpty || password.isEmpty))
                 }
             }
-            .navigationTitle("Connect to Push Server")
+            .navigationTitle("Server Sign-In")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

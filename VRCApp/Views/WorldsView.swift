@@ -30,7 +30,7 @@ struct WorldsView: View {
                             if !worlds.isEmpty || search.isEmpty {
                                 SectionTitle(group.label, count: worlds.count)
                                 if worlds.isEmpty {
-                                    Text("No worlds yet. Tap ☆ on a world to add it.")
+                                    Text("No worlds. Tap ☆ to add one.")
                                         .font(.subheadline).foregroundStyle(.secondary).card()
                                 } else {
                                     LazyVGrid(columns: twoColumns, spacing: 10) {

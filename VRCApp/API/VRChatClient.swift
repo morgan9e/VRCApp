@@ -7,11 +7,11 @@ enum APIError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .http(429, _): "Rate limited by VRChat. Try again in a minute."
+        case .http(429, _): "Rate limited. Try again soon."
         case .http(let code, let message?): "\(message) (\(code))"
         case .http(let code, nil): "Request failed (\(code))"
         case .notLoggedIn: "Not signed in."
-        case .decoding(let e): "Unexpected response: \(e.localizedDescription)"
+        case .decoding(let e): "Bad response: \(e.localizedDescription)"
         }
     }
 }

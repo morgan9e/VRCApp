@@ -21,8 +21,8 @@ struct LoginView: View {
                     Toggle("Stay signed in", isOn: $remember)
                 } footer: {
                     Text(remember
-                         ? "Your password is saved in the Keychain so the app can sign back in when VRChat ends the session."
-                         : "Your password isn't saved. You'll need to sign in again when VRChat ends the session.")
+                         ? "Saved in Keychain for automatic sign-in."
+                         : "Not saved.")
                 }
                 if let error = model.error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -101,9 +101,9 @@ struct TwoFactorView: View {
 
     private var hint: String {
         switch method {
-        case .totp: "Enter the code from your authenticator app."
-        case .otp: "Enter one of your VRChat recovery codes."
-        case .emailOtp: "VRChat emailed you a code."
+        case .totp: "From your authenticator app."
+        case .otp: "One of your recovery codes."
+        case .emailOtp: "Check your email."
         }
     }
 

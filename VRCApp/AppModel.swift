@@ -85,7 +85,6 @@ final class AppModel {
 
     func signOut() async {
         pipeline?.stop()
-        await PushService.shared.disconnect()
         Keychain.saveCredentials(nil)
         await client.logout()
         me = nil
@@ -115,17 +114,13 @@ final class AppModel {
         phase = .signedIn
         await refresh(force: true)
         pipeline?.start()
-        await PushService.shared.appBecameActive()
     }
 
     func didBecomeActive() async {
-        guard case .signedIn = phase else {
-            await PushService.shared.retryUnconfirmedLogouts()
-            return
-        }
+        Task { await PushService.shared.appBecameActive() }
+        guard case .signedIn = phase else { return }
         await refresh(force: false)
         pipeline?.start()
-        await PushService.shared.appBecameActive()
     }
 
     func didEnterBackground() {
@@ -172,7 +167,7 @@ final class AppModel {
         pipeline?.stop()
         client.dropAuth()
         phase = .signedOut
-        error = "Session expired. Sign in again."
+        error = "Session expired."
         if let saved = Keychain.loadCredentials() {
             Task { await self.login(username: saved.username, password: saved.password, remember: true) }
         }
