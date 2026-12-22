@@ -52,6 +52,23 @@ final class PushService {
         let agents: [Agent]
     }
 
+    struct HistoryItem: Decodable, Identifiable {
+        let id: Int
+        let time: Double
+        let kind: String
+        let title: String
+        let body: String
+        let userId: String?
+
+        var date: Date { Date(timeIntervalSince1970: time) }
+        var icon: String { (favoritePrefs + generalPrefs).first { $0.key == kind }?.icon ?? "bell.fill" }
+    }
+
+    struct HistoryPage: Decodable {
+        let items: [HistoryItem]
+        let more: Bool
+    }
+
     struct PendingTwoFactor: Equatable {
         let id: String
         let methods: [String]
@@ -67,6 +84,7 @@ final class PushService {
     var pendingTwoFactor: PendingTwoFactor?
     var lastError: String?
     var isBusy = false
+    var receivedCount = 0
 
     @ObservationIgnored private var deviceToken: String?
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -167,6 +185,16 @@ final class PushService {
         await perform { self.status = try await self.call("test", method: "POST", body: [String: String]()) }
     }
 
+    func history(before: Int? = nil) async throws -> HistoryPage {
+        let query = before.map { [URLQueryItem(name: "before", value: String($0))] } ?? []
+        let data = try await raw("history", method: "GET", query: query, body: Optional<String>.none)
+        return try JSONDecoder().decode(HistoryPage.self, from: data)
+    }
+
+    func clearHistory() async throws {
+        _ = try await raw("history", method: "DELETE", body: Optional<String>.none)
+    }
+
     func setPref(_ key: String, _ on: Bool) async {
         guard var prefs = status?.prefs else { return }
         prefs[key] = on
@@ -197,10 +225,9 @@ final class PushService {
     }
 
     private func signIn(_ path: String, _ body: some Encodable) async {
-        struct Reply: Decodable { let pending: String?; let twoFactor: [String]? }
         await perform {
             let data: Data = try await self.raw(path, method: "POST", body: body)
-            let reply = try JSONDecoder().decode(Reply.self, from: data)
+            let reply = try JSONDecoder().decode(SignInReply.self, from: data)
             if let pending = reply.pending {
                 self.pendingTwoFactor = PendingTwoFactor(id: pending, methods: reply.twoFactor ?? ["totp"])
             } else {
@@ -266,9 +293,10 @@ final class PushService {
         try JSONDecoder().decode(T.self, from: await raw(path, method: method, body: body, authorized: authorized))
     }
 
-    private func raw(_ path: String, method: String, body: (some Encodable)?, authorized: Bool = true,
-                     key: String? = nil) async throws -> Data {
-        guard let url = endpoint(path) else { throw PushError.message("No server address.") }
+    private func raw(_ path: String, method: String, query: [URLQueryItem] = [], body: (some Encodable)?,
+                     authorized: Bool = true, key: String? = nil) async throws -> Data {
+        guard var url = endpoint(path) else { throw PushError.message("No server address.") }
+        if !query.isEmpty { url.append(queryItems: query) }
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = method
         if authorized, let key = key ?? deviceKey { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
@@ -285,6 +313,7 @@ final class PushService {
         return data
     }
 
+    private struct SignInReply: Decodable { let pending: String?; let twoFactor: [String]? }
     private struct Failure: Decodable { let error: String }
 
     enum PushError: LocalizedError {
@@ -320,6 +349,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        await MainActor.run { PushService.shared.receivedCount += 1 }
+        return [.banner, .list, .sound]
     }
 }

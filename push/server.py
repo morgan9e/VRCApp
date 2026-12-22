@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ MAX_TEXT = 1000
 GONE = ("BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic")
 AGENT_TIMEOUT = 150
 DEDUP_WINDOW = 120
+HISTORY_KEEP = 1000
 
 DEFAULT_PREFS: dict[str, bool] = {
     "vipOnline": True, "vipOffline": True, "vipJoining": True, "vipLocation": False, "vipStatus": False,
@@ -48,6 +50,34 @@ class Store:
             json.dump(self.data, f, indent=2)
         os.replace(tmp, self.path)
         os.chmod(self.path, 0o600)
+
+
+class History:
+    def __init__(self, path: Path):
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
+        os.chmod(path, 0o600)
+        self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA secure_delete = ON")
+        self.db.execute("CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        " time REAL NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, userId TEXT)")
+
+    def add(self, e: Event) -> None:
+        try:
+            self.db.execute("INSERT INTO notifications (time, kind, title, body, userId) VALUES (?, ?, ?, ?, ?)",
+                            (time.time(), e.pref or "test", e.title, e.body[:MAX_TEXT], e.user_id))
+            self.db.execute("DELETE FROM notifications WHERE id <= (SELECT id FROM notifications"
+                            " ORDER BY id DESC LIMIT 1 OFFSET ?)", (HISTORY_KEEP,))
+        except sqlite3.Error as err:
+            log.warning("history not saved: %r", err)
+
+    def page(self, before: int | None, limit: int) -> dict[str, Any]:
+        rows = self.db.execute("SELECT * FROM notifications WHERE ? IS NULL OR id < ? ORDER BY id DESC LIMIT ?",
+                               (before, before, limit + 1)).fetchall()
+        return {"items": [dict(r) for r in rows[:limit]], "more": len(rows) > limit}
+
+    def clear(self) -> None:
+        self.db.execute("DELETE FROM notifications")
 
 
 class APNs:
@@ -122,8 +152,8 @@ def migrate(data: dict[str, Any]) -> dict[str, Any]:
 
 
 class Server:
-    def __init__(self, secret: str, state: Store, apns: APNs):
-        self.secret, self.state, self.apns = secret, state, apns
+    def __init__(self, secret: str, state: Store, apns: APNs, history: History):
+        self.secret, self.state, self.apns, self.history = secret, state, apns, history
         self.login = Login()
         self.recent: dict[tuple[str, str], float] = {}
         self.background: set[asyncio.Task] = set()
@@ -166,6 +196,7 @@ class Server:
             if (e.title, e.body) in self.recent:
                 return None
             self.recent[(e.title, e.body)] = now
+        self.history.add(e)
         devices = self.data["devices"]
         last = None
         for h in [only] if only else list(devices):
@@ -273,6 +304,19 @@ class Server:
                 return error(410 if reason in GONE else 502, f"APNs: {reason}")
             return ok(request)
 
+        async def history(request: web.Request) -> web.Response:
+            try:
+                before = int(request.query["before"]) if "before" in request.query else None
+                limit = min(max(int(request.query.get("limit", 50)), 1), 200)
+            except ValueError:
+                return error(400, "before and limit must be numbers.")
+            return web.json_response(self.history.page(before, limit))
+
+        async def clear_history(request: web.Request) -> web.Response:
+            self.history.clear()
+            log.info("history cleared")
+            return web.json_response({"ok": True})
+
         async def logout(request: web.Request) -> web.Response:
             del self.data["devices"][request["hash"]]
             self.state.save()
@@ -347,6 +391,7 @@ class Server:
         app.add_routes([
             web.post("/register", register), web.get("/status", status), web.put("/prefs", prefs),
             web.post("/test", test), web.post("/logout", logout),
+            web.get("/history", history), web.delete("/history", clear_history),
             web.post("/vrchat/login", vrchat_login), web.post("/vrchat/verify", vrchat_verify),
             web.post("/vrchat/logout", vrchat_logout), web.post("/agents/remove", remove_agent),
             web.post("/agent/register", agent_register), web.post("/agent/heartbeat", agent_heartbeat),
@@ -378,7 +423,7 @@ def main() -> None:
     async def run() -> None:
         apns = APNs(cfg.data)
         log.info("APNs: %s", f"key {apns.key_id}" if apns.enabled else "no key, dry run")
-        server = Server(cfg.data["secret"], state, apns)
+        server = Server(cfg.data["secret"], state, apns, History(HERE / "history.db"))
         server.start()
         runner = web.AppRunner(server.make_app(), access_log=None)
         await runner.setup()

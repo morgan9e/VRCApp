@@ -57,7 +57,7 @@ struct PushSettingsView: View {
                 }
             }
         }
-        .navigationTitle("Notifications")
+        .navigationTitle("Notification Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await push.refreshAuthorization()

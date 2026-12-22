@@ -96,6 +96,10 @@ struct VRCUser: Codable, Identifiable, Hashable {
     var dateJoined: Date? { VRCDate.parse(date_joined) }
 }
 
+struct VRCProfile: Decodable {
+    var bio: String?
+}
+
 enum FriendState: String {
     case online
     case active

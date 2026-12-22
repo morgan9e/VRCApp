@@ -30,11 +30,13 @@ struct Chip: View {
     var systemImage: String?
     var tint: Color = .secondary
     var onImage = false
+    var isMenu = false
 
     var body: some View {
         HStack(spacing: 4) {
             if let systemImage { Image(systemName: systemImage).imageScale(.small) }
             Text(text).lineLimit(1)
+            if isMenu { Image(systemName: "chevron.down").imageScale(.small).opacity(0.7) }
         }
         .font(.caption.weight(.semibold))
         .padding(.horizontal, 8)
@@ -366,6 +368,8 @@ struct PlaceTile: View {
 struct ProfileHeader: View {
     let user: VRCUser
     let state: FriendState
+    var onStatus: ((UserStatus) -> Void)?
+    var onMessage: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -387,7 +391,7 @@ struct ProfileHeader: View {
                     }
                 }
                 FlowLayout(spacing: 6) {
-                    StatusChip(user: user, state: state)
+                    if let onStatus { statusMenu(onStatus) } else { StatusChip(user: user, state: state) }
                     Chip(text: user.trustRank.label, systemImage: "shield.fill", tint: user.trustRank.color)
                     if let platform = user.platformName, state != .offline {
                         Chip(text: platform, systemImage: "display")
@@ -396,13 +400,37 @@ struct ProfileHeader: View {
                         Chip(text: "VRC+", systemImage: "star.fill", tint: .yellow)
                     }
                 }
-                if let status = user.statusDescription.nonEmpty {
+                if let onMessage {
+                    Button(action: onMessage) {
+                        HStack(spacing: 6) {
+                            Text(user.statusDescription.nonEmpty ?? "Add a status message")
+                                .foregroundStyle(user.statusDescription.nonEmpty == nil ? .tertiary : .secondary)
+                            Image(systemName: "pencil").imageScale(.small).foregroundStyle(.tertiary)
+                        }
+                        .font(.callout)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else if let status = user.statusDescription.nonEmpty {
                     Text(status).font(.callout).foregroundStyle(.secondary)
                 }
             }
             .padding(.top, 52)
             .padding(.horizontal, 4)
         }
+    }
+
+    private func statusMenu(_ onStatus: @escaping (UserStatus) -> Void) -> some View {
+        Menu {
+            Picker("Status", selection: Binding(get: { user.userStatus }, set: onStatus)) {
+                ForEach([UserStatus.joinMe, .active, .askMe, .busy], id: \.self) { Text($0.label).tag($0) }
+            }
+        } label: {
+            Chip(text: user.userStatus.label, systemImage: "circle.fill", tint: user.userStatus.color, isMenu: true)
+                .contentShape(Rectangle().inset(by: -8))
+        }
+        .accessibilityLabel("Status: \(user.userStatus.label)")
     }
 }
 

@@ -133,13 +133,16 @@ final class AppModel {
         isRefreshing = true
         defer { isRefreshing = false }
         do {
-            let user = try await client.currentUser()
+            var user = try await client.currentUser()
+            if let bio = me?.bio.nonEmpty, user.bio.nonEmpty == nil { user.bio = bio }
             me = user
+            async let profile = client.myProfile(user.id)
             async let onlineList = client.friends(offline: false)
             async let offlineList = client.friends(offline: true)
             async let notes = client.notifications()
             let all = try await onlineList + offlineList
             notifications = (try? await notes) ?? notifications
+            if let bio = try? await profile.bio { me?.bio = bio }
 
             let online = Set(user.onlineFriends ?? [])
             let active = Set(user.activeFriends ?? [])
@@ -178,6 +181,26 @@ final class AppModel {
         case .instance, .hidden, .traveling: .online
         case .offline: f.platform == "web" ? .active : .offline
         }
+    }
+
+    func loadMyBio() async throws -> String {
+        guard let id = me?.id else { throw APIError.notLoggedIn }
+        let bio = try await client.myProfile(id).bio ?? ""
+        me?.bio = bio
+        return bio
+    }
+
+    func setBio(_ bio: String) async throws {
+        guard let id = me?.id else { throw APIError.notLoggedIn }
+        try await client.setBio(bio, userId: id)
+        me?.bio = bio
+    }
+
+    func setStatus(_ status: String?, description: String?) async throws {
+        guard let id = me?.id else { throw APIError.notLoggedIn }
+        let user = try await client.setStatus(status, description: description, userId: id)
+        me?.status = user.status ?? status ?? me?.status
+        me?.statusDescription = user.statusDescription ?? description ?? me?.statusDescription
     }
 
     func loadWorld(_ id: String) {
@@ -308,7 +331,9 @@ final class AppModel {
             states[id] = nil
             locationSince[id] = nil
         case .userUpdate(let user):
-            me = me?.merged(with: user) ?? user
+            var merged = me?.merged(with: user) ?? user
+            if user.bio.nonEmpty == nil { merged.bio = me?.bio }
+            me = merged
         case .notification:
             Task { notifications = (try? await client.notifications()) ?? notifications }
         }

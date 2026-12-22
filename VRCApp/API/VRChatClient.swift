@@ -129,6 +129,20 @@ final class VRChatClient {
         try decode(VRCUser.self, try await send("auth/user"))
     }
 
+    func myProfile(_ userId: String) async throws -> VRCProfile {
+        try decode(VRCProfile.self, try await send("profile/\(userId)", query: ["asSelf": "true"]))
+    }
+
+    func setBio(_ bio: String, userId: String) async throws {
+        _ = try await send("profile/\(userId)", method: "PUT", body: ["bio": bio])
+    }
+
+    func setStatus(_ status: String?, description: String?, userId: String) async throws -> VRCUser {
+        struct Body: Encodable { let status, statusDescription: String? }
+        return try decode(VRCUser.self, try await send("users/\(userId)", method: "PUT",
+                                                      body: Body(status: status, statusDescription: description)))
+    }
+
     func friends(offline: Bool) async throws -> [VRCUser] {
         try await paged("auth/user/friends", ["offline": offline ? "true" : "false"])
     }
